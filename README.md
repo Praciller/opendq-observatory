@@ -91,20 +91,22 @@ Production currently uses deterministic fallback for most AI analyses. Groq adap
 
 Requirements: Python 3.12+, Node.js 22+, npm, `uv`, and Docker Desktop.
 
+Use the local Compose database URL from `.env.example` in the root `.env`. Clear any
+exported `DATABASE_URL` from your shell before these commands so it cannot override
+the local value.
+
 ```powershell
-Copy-Item .env.example .env
-docker compose up -d postgres
-uv venv pipeline/.venv
-uv pip install --python pipeline/.venv/Scripts/python.exe -e "pipeline[dev]"
-pipeline/.venv/Scripts/python.exe -m opendq migrate
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+docker compose up -d --wait postgres
+uv run --project pipeline --locked --extra dev --env-file .env python -m opendq migrate
 ```
 
-Run the web app:
+Run the web app from the repository root in a shell with the same environment setup:
 
 ```powershell
 cd apps/web
 npm ci
-npm run dev
+uv run --env-file ../../.env npm.cmd run dev
 ```
 
 The web app reports unavailable/degraded state without a database; it does not invent operational metrics.
