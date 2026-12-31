@@ -64,7 +64,8 @@ def _validate(url: str | None, **environment: str) -> str:
     ],
 )
 def test_guard_accepts_local_test_databases(url: str) -> None:
-    assert _validate(url, DATABASE_URL=REMOTE_URL) == url
+    application_url = "postgresql://user:hunter2@ep-example.neon.tech/neondb"
+    assert _validate(url, DATABASE_URL=application_url) == url
 
 
 @pytest.mark.parametrize(
@@ -106,6 +107,12 @@ def test_guard_refuses_libpq_environment_that_can_redirect(variable: str) -> Non
     [
         TEST_URL,
         "postgresql://other:secret@127.0.0.1/opendq_test?sslmode=disable",
+        # Other ways to reach the same local server, or a target that cannot be determined.
+        "postgresql:///opendq_test?host=/var/run/postgresql&port=5432",
+        "postgresql://my-laptop.local/opendq_test",
+        "postgresql://remote.example/opendq_test?hostaddr=127.0.0.1",
+        "postgresql://opendq_test@localhost",
+        "postgresql:///?service=local",
     ],
 )
 def test_guard_refuses_the_application_database(database_url: str) -> None:

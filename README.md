@@ -125,8 +125,8 @@ The demo narrates healthy data → quality/drift failure → incident → lineag
 ## Testing and release evidence
 
 Database tests erase their target. They use only `OPENDQ_TEST_DATABASE_URL`, and refuse a
-non-local host, a database without `test` as a word in its name, or the `DATABASE_URL`
-database. Create the test database once with
+non-local host, a database without `test` as a word in its name, or the same
+port and database name as `DATABASE_URL`. Create the test database once with
 `docker compose exec postgres createdb -U opendq opendq_test`.
 
 Python gates:

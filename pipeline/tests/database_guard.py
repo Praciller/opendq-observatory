@@ -17,12 +17,35 @@ LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
 REDIRECTING_VARIABLES = ("PGHOSTADDR", "PGSERVICE")
 
 
-def _target(url: str, environment: Mapping[str, str]) -> tuple[str, str, str]:
-    """Return host, port and database as libpq reads them, query parameters included."""
-    parameters = conninfo_to_dict(url)
-    host = str(parameters.get("host") or "").lower()
-    port = str(parameters.get("port") or environment.get("PGPORT") or "5432")
-    return host, port, str(parameters.get("dbname") or "")
+def _port_and_database(
+    parameters: Mapping[str, object], environment: Mapping[str, str]
+) -> tuple[str, str]:
+    """Apply the libpq defaults: an unnamed database is the one named after the user."""
+    port = parameters.get("port") or environment.get("PGPORT") or "5432"
+    database = (
+        parameters.get("dbname")
+        or environment.get("PGDATABASE")
+        or parameters.get("user")
+        or environment.get("PGUSER")
+        or ""
+    )
+    return str(port), str(database)
+
+
+def _may_be_same_database(
+    application_url: str, target: tuple[str, str], environment: Mapping[str, str]
+) -> bool:
+    """Compare port and database only.
+
+    A socket directory, host name or address can all reach the same local server, so the host
+    never proves that two URLs differ. A target that cannot be determined counts as the same.
+    """
+    try:
+        parameters = conninfo_to_dict(application_url)
+    except psycopg.Error:
+        return False  # psycopg cannot connect to it either
+    application = _port_and_database(parameters, environment)
+    return bool(parameters.get("service")) or not application[1] or application == target
 
 
 def guarded_test_database_url(environment: Mapping[str, str]) -> str:
@@ -38,26 +61,19 @@ def guarded_test_database_url(environment: Mapping[str, str]) -> str:
             raise ValueError(f"unset {variable}: it can redirect {TEST_DATABASE_VARIABLE}")
     try:
         parameters = conninfo_to_dict(url)
-        host, port, database = _target(url, environment)
     except psycopg.Error:
         raise ValueError(f"{TEST_DATABASE_VARIABLE} is not a valid PostgreSQL URL") from None
+    host = str(parameters.get("host") or "").lower()
+    database = str(parameters.get("dbname") or "")
     if host not in LOCAL_HOSTS or parameters.get("hostaddr") or parameters.get("service"):
         raise ValueError(f"{TEST_DATABASE_VARIABLE} must name localhost, 127.0.0.1 or ::1")
     if "test" not in database.lower().replace("-", "_").split("_"):
         raise ValueError(f"{TEST_DATABASE_VARIABLE} must name a test database, such as opendq_test")
     application_url = environment.get("DATABASE_URL", "").strip()
-    if application_url:
-        try:
-            application = _target(application_url, environment)
-        except psycopg.Error:
-            application = None
-        # The local names are one machine, so a different spelling is still the same target.
-        if (
-            application is not None
-            and application[0] in LOCAL_HOSTS | {""}
-            and application[1:] == (port, database)
-        ):
-            raise ValueError(
-                f"{TEST_DATABASE_VARIABLE} must not be the same database as DATABASE_URL"
-            )
+    target = _port_and_database(parameters, environment)
+    if application_url and _may_be_same_database(application_url, target, environment):
+        raise ValueError(
+            f"{TEST_DATABASE_VARIABLE} may be the same database as DATABASE_URL; "
+            "use a different database name or port"
+        )
     return url
