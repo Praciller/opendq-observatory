@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from asyncio import sleep
+from collections import Counter
 from collections.abc import Mapping
 from typing import Any, cast
 
@@ -12,7 +13,7 @@ from pydantic import ValidationError
 
 from opendq.contracts.models import WeatherObservation
 from opendq.errors import ErrorCode, IngestionError
-from opendq.sources.base import NormalizationResult
+from opendq.sources.base import NormalizationResult, rejection_reason
 
 
 class OpenMeteoAdapter:
@@ -97,7 +98,7 @@ class OpenMeteoAdapter:
 
         frame = pl.DataFrame(dict(zip(names, typed_arrays, strict=True)))
         records: list[Mapping[str, Any]] = []
-        rejected = 0
+        rejections: Counter[str] = Counter()
         for row in frame.iter_rows(named=True):
             try:
                 observation = WeatherObservation(
@@ -109,8 +110,8 @@ class OpenMeteoAdapter:
                     latitude=latitude,
                     longitude=longitude,
                 )
-            except (ValidationError, ValueError, TypeError):
-                rejected += 1
+            except (ValidationError, ValueError, TypeError) as exc:
+                rejections[rejection_reason(exc)] += 1
                 continue
             records.append(
                 {
@@ -131,4 +132,4 @@ class OpenMeteoAdapter:
                     "provenance": {"adapter": "open-meteo", "timezone": "UTC"},
                 }
             )
-        return NormalizationResult(records=records, rejected=rejected)
+        return NormalizationResult(records=records, rejection_reasons=dict(rejections))

@@ -36,3 +36,33 @@ def test_usgs_rejects_feature_without_event_id() -> None:
 
     assert result.records == []
     assert result.rejected == 1
+
+
+def _feature(**properties) -> dict:
+    feature = FIXTURE["features"][0]
+    return {**feature, "properties": {**feature["properties"], **properties}}
+
+
+def test_usgs_counts_each_rejected_event_under_one_reason() -> None:
+    payload = {
+        **FIXTURE,
+        "features": [
+            _feature(),
+            _feature(mag=None),
+            _feature(mag=None, place=None),
+            _feature(place=None),
+            _feature(mag=-9),
+            "not an object",
+        ],
+    }
+
+    result = USGSAdapter.normalize_payload(payload)
+
+    assert len(result.records) == 1
+    assert result.rejected == 5
+    assert result.rejection_reasons == {
+        "magnitude_null": 2,
+        "place_null": 1,
+        "magnitude_invalid": 1,
+        "malformed_record": 1,
+    }

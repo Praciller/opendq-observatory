@@ -103,7 +103,7 @@ class DriftRepository:
             cursor.execute(
                 """
                 SELECT run_id FROM ingestion_runs
-                WHERE dataset_id = %s AND status IN ('SUCCESS', 'NO_CHANGE')
+                WHERE dataset_id = %s AND status IN ('SUCCESS', 'NO_CHANGE', 'PARTIAL')
                 ORDER BY finished_at DESC LIMIT 1
                 """,
                 (dataset_id,),

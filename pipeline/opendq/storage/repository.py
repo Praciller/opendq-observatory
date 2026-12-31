@@ -279,7 +279,7 @@ class Repository:
                 """
                 SELECT finished_at, records_received, records_written, status
                 FROM ingestion_runs
-                WHERE dataset_id = %s AND status IN ('SUCCESS', 'NO_CHANGE')
+                WHERE dataset_id = %s AND status IN ('SUCCESS', 'NO_CHANGE', 'PARTIAL')
                 ORDER BY finished_at DESC
                 """,
                 (dataset_id,),

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any
@@ -11,7 +12,7 @@ from pydantic import ValidationError
 
 from opendq.contracts.models import EarthquakeObservation
 from opendq.errors import ErrorCode, IngestionError
-from opendq.sources.base import NormalizationResult
+from opendq.sources.base import NormalizationResult, rejection_reason
 
 
 class USGSAdapter:
@@ -51,7 +52,7 @@ class USGSAdapter:
         if not isinstance(features, list):
             raise IngestionError(ErrorCode.INVALID_RESPONSE, "USGS features array is missing")
         records: list[Mapping[str, Any]] = []
-        rejected = 0
+        rejections: Counter[str] = Counter()
         for feature in features:
             try:
                 if not isinstance(feature, Mapping):
@@ -71,8 +72,15 @@ class USGSAdapter:
                     depth_km=coordinates[2],
                     source_url=properties["url"],
                 )
-            except (KeyError, IndexError, TypeError, ValueError, ValidationError, OverflowError):
-                rejected += 1
+            except (
+                KeyError,
+                IndexError,
+                TypeError,
+                ValueError,
+                ValidationError,
+                OverflowError,
+            ) as exc:
+                rejections[rejection_reason(exc)] += 1
                 continue
             records.append(
                 {
@@ -93,4 +101,4 @@ class USGSAdapter:
                     "provenance": {"adapter": "usgs", "event_id": observation.event_id},
                 }
             )
-        return NormalizationResult(records=records, rejected=rejected)
+        return NormalizationResult(records=records, rejection_reasons=dict(rejections))

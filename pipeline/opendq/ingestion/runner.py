@@ -48,7 +48,10 @@ async def run_source(repository: Repository, adapter: SourceAdapter) -> Ingestio
             records_received=received,
             records_written=written,
             records_rejected=normalized.rejected,
-            metadata={"duration_ms": round((perf_counter() - started) * 1000, 2)},
+            metadata={
+                "duration_ms": round((perf_counter() - started) * 1000, 2),
+                "rejection_reasons": dict(normalized.rejection_reasons),
+            },
         )
         result = IngestionResult(
             source_slug=adapter.source_slug,
@@ -57,6 +60,7 @@ async def run_source(repository: Repository, adapter: SourceAdapter) -> Ingestio
             records_received=received,
             records_written=written,
             records_rejected=normalized.rejected,
+            rejection_reasons=normalized.rejection_reasons,
         )
     except IngestionError as exc:
         message = _sanitize(str(exc))
@@ -97,7 +101,8 @@ async def run_source(repository: Repository, adapter: SourceAdapter) -> Ingestio
             error_code=ErrorCode.DATABASE_ERROR.value,
             error_message=message,
         )
-    if result.status in {"SUCCESS", "NO_CHANGE"}:
+    # A PARTIAL run stored its valid rows, so they are evaluated like those of a clean run.
+    if result.status in {"SUCCESS", "NO_CHANGE", "PARTIAL"}:
         try:
             quality = evaluate_dataset(
                 repository,
@@ -141,6 +146,7 @@ async def run_source(repository: Repository, adapter: SourceAdapter) -> Ingestio
         status=result.status,
         records_received=result.records_received,
         records_written=result.records_written,
+        rejection_reasons=dict(result.rejection_reasons),
         duration_ms=round((perf_counter() - started) * 1000, 2),
         error_type=result.error_code,
     )
