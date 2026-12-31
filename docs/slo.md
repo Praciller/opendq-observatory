@@ -10,10 +10,10 @@ The reliability surface measures the most recent 30 days of persisted history. T
 
 | SLI | Evidence | Successful execution | Failure signal |
 | --- | --- | --- | --- |
-| Scheduled pipeline execution | `ingestion_runs` | `SUCCESS` or `NO_CHANGE` | `FAILED` or `PARTIAL` |
+| Scheduled pipeline execution | `ingestion_runs` | `SUCCESS`, `NO_CHANGE`, or `PARTIAL` | `FAILED` |
 | Quality evaluation execution | `quality_evaluation_runs` | `SUCCESS` | `FAILED` |
 | Drift evaluation execution | `drift_evaluation_runs` | `SUCCESS` or `PARTIAL` | `FAILED` or `NO_BASELINE` |
-| Latest successful source poll | `ingestion_runs.finished_at` | Latest `SUCCESS` or `NO_CHANGE` timestamp | Missing/stale timestamp |
+| Latest successful source poll | `ingestion_runs.finished_at` | Latest `SUCCESS`, `NO_CHANGE`, or `PARTIAL` timestamp | Missing/stale timestamp |
 | Incident reconciliation | Persisted incident/event state | Incident state transition completes | Runtime error or missing reconciliation |
 | Public API availability | Release-time `GET /api/health` | HTTP 200 with database healthy | Non-200 or degraded response |
 
@@ -27,6 +27,7 @@ The reliability surface measures the most recent 30 days of persisted history. T
 ## Interpretation rules
 
 - `PASS`/`SUCCESS` means the persisted execution or evaluation completed according to its contract.
-- `PARTIAL` means evaluation completed with bounded skips or mixed outcomes; it is not silently promoted to a clean pass.
+- A `PARTIAL` ingestion run rejected some rows but stayed within the rejection limit. It counts as successful, and the reliability page shows how many successful runs were partial.
+- For quality and drift, `PARTIAL` means evaluation completed with bounded skips or mixed outcomes; it is not silently promoted to a clean pass.
 - `FAIL`, `DRIFT`, and open incidents describe data or operational evidence and remain visible even when execution succeeded.
 - No universal health score is calculated. Each state retains its domain meaning.

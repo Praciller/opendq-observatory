@@ -18,8 +18,8 @@ function rateText(execution: ReliabilityExecution): string {
 
 export default async function ReliabilityPage() {
   const reliability = await getReliability();
-  const executions: Array<[string, ReliabilityExecution]> = [
-    ["Pipeline ingestion", reliability.execution.pipeline],
+  const executions: Array<[string, ReliabilityExecution, number?]> = [
+    ["Pipeline ingestion", reliability.execution.pipeline, reliability.execution.pipeline.partialExecutions],
     ["Quality evaluation", reliability.execution.quality],
     ["Drift evaluation", reliability.execution.drift],
   ];
@@ -48,12 +48,12 @@ export default async function ReliabilityPage() {
             <caption className="sr-only">Reliability execution history</caption>
             <thead><tr><th scope="col">Operation</th><th scope="col">Success rate</th><th scope="col">Runs</th><th scope="col">Successful / failed</th><th scope="col">Latest run</th></tr></thead>
             <tbody>
-              {executions.map(([name, execution]) => (
+              {executions.map(([name, execution, partialRuns]) => (
                 <tr key={name}>
                   <td data-label="Operation"><strong>{name}</strong></td>
                   <td data-label="Success rate"><strong className="table-emphasis">{rateText(execution)}</strong></td>
                   <td data-label="Runs">{execution.runCount.toLocaleString()}</td>
-                  <td data-label="Successful / failed"><span>{execution.successfulExecutions.toLocaleString()} successful</span><span className="table-secondary">{execution.failedExecutions.toLocaleString()} failed</span></td>
+                  <td data-label="Successful / failed"><span>{execution.successfulExecutions.toLocaleString()} successful</span>{partialRuns !== undefined && <span className="table-secondary">including {partialRuns.toLocaleString()} partial, with some rows rejected</span>}<span className="table-secondary">{execution.failedExecutions.toLocaleString()} failed</span></td>
                   <td data-label="Latest run">{execution.latestRunAt ? <time dateTime={execution.latestRunAt}>{new Date(execution.latestRunAt).toLocaleString()}</time> : "Not recorded"}</td>
                 </tr>
               ))}
