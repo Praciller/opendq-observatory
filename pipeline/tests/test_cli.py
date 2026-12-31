@@ -1,6 +1,10 @@
+import asyncio
+from contextlib import nullcontext
 from uuid import uuid4
 
-from opendq.__main__ import build_parser, exit_code_for_results
+import pytest
+from opendq.__main__ import _ingest, build_parser, exit_code_for_results
+from opendq.config import Settings
 from opendq.ingestion.results import IngestionResult
 
 
@@ -81,8 +85,36 @@ def test_migration_cli_requires_explicit_legacy_adoption_flag() -> None:
 
 
 def test_migration_cli_prevents_combining_schema_change_modes() -> None:
-    import pytest
-
     with pytest.raises(SystemExit) as exc_info:
         build_parser().parse_args(["migrate", "--no-schema-change", "--adopt-legacy-checksums"])
     assert exc_info.value.code == 2
+
+
+def test_cli_treats_a_tolerated_partial_run_as_success() -> None:
+    result = IngestionResult("usgs-earthquakes", "PARTIAL", uuid4(), records_rejected=1)
+
+    assert exit_code_for_results([result]) == 0
+
+
+@pytest.mark.parametrize("source", ["all", "usgs"])
+def test_cli_passes_the_configured_rejection_rate(monkeypatch, source: str) -> None:
+    seen: list[float] = []
+
+    async def record_one(repository, adapter, *, max_rejection_rate):
+        seen.append(max_rejection_rate)
+        return IngestionResult(adapter.source_slug, "SUCCESS", uuid4())
+
+    async def record_all(repository, adapters, *, max_rejection_rate):
+        return [
+            await record_one(repository, adapter, max_rejection_rate=max_rejection_rate)
+            for adapter in adapters
+        ]
+
+    monkeypatch.setenv("DATABASE_URL", "postgresql://test:test@localhost/test")
+    monkeypatch.setenv("INGEST_MAX_REJECTION_RATE", "0.25")
+    monkeypatch.setattr("opendq.__main__.psycopg.connect", lambda url: nullcontext())
+    monkeypatch.setattr("opendq.__main__.run_source", record_one)
+    monkeypatch.setattr("opendq.__main__.run_all", record_all)
+
+    assert asyncio.run(_ingest(Settings.from_env(), source)) == 0
+    assert set(seen) == {0.25}

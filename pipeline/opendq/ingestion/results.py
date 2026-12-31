@@ -31,7 +31,7 @@ class IngestionResult:
     def exit_code(self) -> int:
         return (
             0
-            if self.status in {"SUCCESS", "NO_CHANGE"}
+            if self.status in {"SUCCESS", "NO_CHANGE", "PARTIAL"}
             and self.quality_error is None
             and self.drift_error is None
             else 1

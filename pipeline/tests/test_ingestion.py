@@ -75,7 +75,7 @@ async def test_rejected_record_produces_partial_run(repository) -> None:
     payload["hourly"]["temperature_2m"][0] = None
     adapter = FixtureAdapter(payload)
 
-    result = await run_source(repository, adapter)
+    result = await run_source(repository, adapter, max_rejection_rate=0.5)
 
     assert result.status == "PARTIAL"
     assert result.records_written == 1
@@ -145,6 +145,17 @@ async def test_usgs_ingestion_uses_event_identity(repository) -> None:
     assert second.status == "NO_CHANGE"
 
 
+def _usgs_payload(valid: int, rejected: int, field: str = "mag") -> dict[str, Any]:
+    payload = json.loads((FIXTURES / "usgs_earthquakes.json").read_text())
+    template = json.dumps(payload["features"][0])
+    payload["features"] = [json.loads(template) for _ in range(valid + rejected)]
+    for index, feature in enumerate(payload["features"]):
+        feature["id"] = f"fixture-usgs-{index}"
+        if index >= valid:
+            feature["properties"][field] = None
+    return payload
+
+
 def _usgs_adapter(payload: dict[str, Any]) -> USGSAdapter:
     adapter = USGSAdapter(client=None, base_url="https://earthquake.usgs.test")
 
@@ -160,16 +171,13 @@ def _usgs_adapter(payload: dict[str, Any]) -> USGSAdapter:
 async def test_one_rejected_event_does_not_skip_checks_on_valid_events(
     repository, field: str, reason: str
 ) -> None:
-    payload = json.loads((FIXTURES / "usgs_earthquakes.json").read_text())
-    rejected = json.loads(json.dumps(payload["features"][0]))
-    rejected["id"] = "fixture-usgs-rejected"
-    rejected["properties"][field] = None
-    payload["features"].append(rejected)
+    payload = _usgs_payload(valid=19, rejected=1, field=field)
 
     result = await run_source(repository, _usgs_adapter(payload))
 
     assert result.status == "PARTIAL"
-    assert (result.records_received, result.records_written, result.records_rejected) == (3, 2, 1)
+    assert result.exit_code == 0
+    assert (result.records_received, result.records_written, result.records_rejected) == (20, 19, 1)
     assert result.rejection_reasons == {reason: 1}
     assert result.as_dict()["rejection_reasons"] == {reason: 1}
     assert result.quality_status == "SUCCESS"
@@ -188,18 +196,78 @@ async def test_one_rejected_event_does_not_skip_checks_on_valid_events(
             """,
             (result.quality_evaluation_run_id,),
         )
-        assert cursor.fetchone()[0] == 2
+        assert cursor.fetchone()[0] == 19
 
 
 @pytest.mark.asyncio
 async def test_partial_run_is_the_latest_volume_the_quality_rules_see(repository) -> None:
-    payload = json.loads((FIXTURES / "usgs_earthquakes.json").read_text())
-    payload["features"][0]["properties"]["mag"] = None
-    await run_source(repository, _usgs_adapter(payload))
+    await run_source(repository, _usgs_adapter(_usgs_payload(valid=19, rejected=1)))
 
     dataset_id, slug = repository.dataset_by_slug("earthquake-events")
     context = repository.quality_context(dataset_id, slug, datetime.now(UTC))
 
     assert [(volume.status, volume.records_received) for volume in context.ingestion_volumes] == [
-        ("PARTIAL", 2)
+        ("PARTIAL", 20)
     ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("valid", "rejected", "options", "status"),
+    [
+        (9, 1, {}, "PARTIAL"),  # exactly 10% is allowed
+        (27, 3, {}, "PARTIAL"),
+        (8, 1, {}, "FAILED"),
+        (19, 1, {"max_rejection_rate": 0.0}, "FAILED"),
+        (1, 1, {"max_rejection_rate": 0.5}, "PARTIAL"),
+        (0, 3, {"max_rejection_rate": 1.0}, "FAILED"),  # no valid rows remain
+        (0, 0, {}, "NO_CHANGE"),  # an empty feed rejected nothing
+    ],
+)
+async def test_rejection_rate_decides_whether_a_run_fails(
+    repository, valid: int, rejected: int, options: dict[str, float], status: str
+) -> None:
+    result = await run_source(repository, _usgs_adapter(_usgs_payload(valid, rejected)), **options)
+
+    assert result.status == status
+    assert result.exit_code == (1 if status == "FAILED" else 0)
+
+
+@pytest.mark.asyncio
+async def test_run_over_the_rejection_limit_stores_evidence_but_no_rows(repository) -> None:
+    result = await run_source(repository, _usgs_adapter(_usgs_payload(valid=3, rejected=2)))
+
+    assert result.error_code == ErrorCode.CONTRACT_VIOLATION
+    assert (result.records_received, result.records_written, result.records_rejected) == (5, 0, 2)
+    assert result.rejection_reasons == {"magnitude_null": 2}
+    assert result.quality_evaluation_run_id is None
+    assert result.drift_evaluation_run_id is None
+    with repository.connection.cursor() as cursor:
+        cursor.execute(
+            """
+            SELECT status, records_received, records_written, records_rejected, error_code,
+                   metadata -> 'rejection_reasons', metadata -> 'max_rejection_rate'
+            FROM ingestion_runs WHERE run_id = %s
+            """,
+            (result.run_id,),
+        )
+        assert cursor.fetchone() == (
+            "FAILED",
+            5,
+            0,
+            2,
+            "CONTRACT_VIOLATION",
+            {"magnitude_null": 2},
+            0.1,
+        )
+        cursor.execute("SELECT count(*) FROM raw_observations")
+        assert cursor.fetchone()[0] == 0
+
+
+@pytest.mark.asyncio
+async def test_run_all_applies_the_configured_rate_to_every_source(repository) -> None:
+    adapter = _usgs_adapter(_usgs_payload(valid=19, rejected=1))
+
+    results = await run_all(repository, [adapter], max_rejection_rate=0.01)
+
+    assert [result.status for result in results] == ["FAILED"]
