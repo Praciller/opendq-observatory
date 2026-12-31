@@ -95,6 +95,7 @@ class Repository:
         error_code: str | None = None,
         error_message: str | None = None,
         metadata: Mapping[str, Any] | None = None,
+        finished_at: datetime | None = None,
     ) -> None:
         if status not in {"SUCCESS", "PARTIAL", "FAILED", "NO_CHANGE"}:
             raise ValueError("status must be terminal")
@@ -109,7 +110,7 @@ class Repository:
                     """,
                     (
                         status,
-                        datetime.now(UTC),
+                        finished_at or datetime.now(UTC),
                         records_received,
                         records_written,
                         records_rejected,
@@ -285,6 +286,19 @@ class Repository:
                 (dataset_id,),
             )
             volume_rows = cursor.fetchall()
+            # A run that rejected everything reached the source but delivered no usable data.
+            cursor.execute(
+                """
+                SELECT max(finished_at) FROM ingestion_runs
+                WHERE dataset_id = %s AND finished_at <= %s
+                    AND (
+                        status IN ('SUCCESS', 'NO_CHANGE')
+                        OR (status = 'PARTIAL' AND records_received > records_rejected)
+                    )
+                """,
+                (dataset_id, evaluated_at),
+            )
+            fetch_row = cursor.fetchone()
         observations = tuple(
             Observation(
                 observed_at=row[1],
@@ -331,6 +345,7 @@ class Repository:
             evaluated_at=evaluated_at,
             observations=observations,
             ingestion_volumes=volumes,
+            last_fetched_at=fetch_row[0] if fetch_row else None,
         )
 
     def create_quality_evaluation_run(self, dataset_id: int, triggered_by: str) -> UUID:

@@ -31,7 +31,9 @@ def _rule(slug: str, rule_type: str, config: dict, *, severity: str = "HIGH"):
     )
 
 
-def _context(observations: list[Observation], volumes=()) -> QualityContext:
+def _context(
+    observations: list[Observation], volumes=(), last_fetched_at: datetime | None = None
+) -> QualityContext:
     return QualityContext(
         dataset_id=7,
         dataset_slug="hourly-weather",
@@ -39,6 +41,7 @@ def _context(observations: list[Observation], volumes=()) -> QualityContext:
         evaluated_at=NOW,
         observations=tuple(observations),
         ingestion_volumes=tuple(volumes),
+        last_fetched_at=last_fetched_at,
     )
 
 
@@ -65,6 +68,57 @@ def test_freshness_fails_when_latest_observation_is_stale() -> None:
 
     assert result.status is QualityStatus.FAIL
     assert result.affected_records == 1
+
+
+FRESHNESS_RULE = _rule("freshness", "freshness", {"max_age_minutes": 180})
+
+
+def test_freshness_fails_when_polling_stopped_but_forecast_rows_remain() -> None:
+    rows = [_observation(NOW + timedelta(hours=hour)) for hour in range(-6, 12)]
+
+    result = evaluate_freshness(
+        _context(rows, last_fetched_at=NOW - timedelta(hours=6)), FRESHNESS_RULE
+    )
+
+    assert result.status is QualityStatus.FAIL
+    assert result.observed_value["fetch_age_minutes"] == 360.0
+    assert result.details["reasons"] == ["FETCH_TOO_OLD"]
+
+
+def test_freshness_reports_forecast_time_apart_from_observation_and_fetch_time() -> None:
+    rows = [_observation(NOW + timedelta(minutes=minutes)) for minutes in (-30, 30, 90)]
+    fetched_at = NOW - timedelta(minutes=10)
+
+    result = evaluate_freshness(_context(rows, last_fetched_at=fetched_at), FRESHNESS_RULE)
+
+    assert result.status is QualityStatus.PASS
+    assert result.observed_value == {
+        "latest_observation_at": (NOW - timedelta(minutes=30)).isoformat(),
+        "observed_age_minutes": 30.0,
+        "latest_forecast_at": (NOW + timedelta(minutes=90)).isoformat(),
+        "last_fetched_at": fetched_at.isoformat(),
+        "fetch_age_minutes": 10.0,
+    }
+
+
+def test_freshness_forecast_rows_do_not_hide_stale_observations() -> None:
+    rows = [_observation(NOW - timedelta(hours=5)), _observation(NOW + timedelta(hours=5))]
+
+    result = evaluate_freshness(_context(rows, last_fetched_at=NOW), FRESHNESS_RULE)
+
+    assert result.status is QualityStatus.FAIL
+    assert result.details["reasons"] == ["OBSERVATION_TOO_OLD"]
+
+
+def test_freshness_judges_forecast_only_data_by_its_fetch() -> None:
+    rows = [_observation(NOW + timedelta(hours=1))]
+
+    recent = evaluate_freshness(_context(rows, last_fetched_at=NOW), FRESHNESS_RULE)
+    unknown = evaluate_freshness(_context(rows), FRESHNESS_RULE)
+
+    assert recent.status is QualityStatus.PASS
+    assert unknown.status is QualityStatus.FAIL
+    assert unknown.details["reasons"] == ["FETCH_TIME_UNKNOWN"]
 
 
 def test_completeness_fails_when_null_rate_exceeds_threshold() -> None:
