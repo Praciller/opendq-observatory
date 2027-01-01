@@ -80,6 +80,7 @@ def _write_weather(
     temperatures: list[float],
     *,
     humidity: float,
+    fetched_at: datetime | None = None,
 ) -> None:
     run_id = repository.create_ingestion_run(source_id, dataset_id)
     records = [
@@ -104,6 +105,7 @@ def _write_weather(
         records_received=len(records),
         records_written=written,
         records_rejected=len(records) - written,
+        finished_at=fetched_at,
     )
 
 
@@ -162,6 +164,7 @@ def run_incident_demo(
                 timeline.failure_start,
                 shifted,
                 humidity=50.0,
+                fetched_at=timeline.failure_evaluated_at,
             )
             failed_quality = evaluate_quality(
                 repository,
@@ -191,6 +194,7 @@ def run_incident_demo(
                 timeline.repair_gap,
                 [25.0],
                 humidity=50.0,
+                fetched_at=timeline.recovery_evaluated_at,
             )
             _write_weather(
                 repository,
@@ -199,6 +203,7 @@ def run_incident_demo(
                 timeline.recovery_start,
                 healthy,
                 humidity=50.0,
+                fetched_at=timeline.recovery_evaluated_at,
             )
             recovery_quality = evaluate_quality(
                 repository,

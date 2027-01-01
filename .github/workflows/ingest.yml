@@ -23,6 +23,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      INGEST_MAX_REJECTION_RATE: ${{ vars.INGEST_MAX_REJECTION_RATE || '0.10' }}
       AI_COPILOT_ENABLED: ${{ vars.AI_COPILOT_ENABLED || 'false' }}
       AI_ALLOWED_DATA_CLASSIFICATION: PUBLIC_ONLY
       GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}

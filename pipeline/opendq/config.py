@@ -5,6 +5,22 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 
+DEFAULT_MAX_REJECTION_RATE = 0.10
+
+
+def _rejection_rate() -> float:
+    raw = os.getenv("INGEST_MAX_REJECTION_RATE", "").strip()
+    if not raw:
+        return DEFAULT_MAX_REJECTION_RATE
+    try:
+        rate = float(raw)
+    except ValueError:
+        rate = -1.0
+    # Refuse rather than clamp: "10" for 10% would otherwise switch the limit off.
+    if not 0 <= rate <= 1:
+        raise ValueError("INGEST_MAX_REJECTION_RATE must be a fraction from 0 to 1, such as 0.10")
+    return rate
+
 
 @dataclass(frozen=True, slots=True)
 class Settings:
@@ -13,6 +29,7 @@ class Settings:
     log_level: str
     open_meteo_base_url: str
     usgs_base_url: str
+    ingest_max_rejection_rate: float
     ai_copilot_enabled: bool
     ai_allowed_data_classification: str
     groq_api_key: str
@@ -46,6 +63,7 @@ class Settings:
                 "USGS_BASE_URL",
                 "https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/all_day.geojson",
             ),
+            ingest_max_rejection_rate=_rejection_rate(),
             ai_copilot_enabled=os.getenv("AI_COPILOT_ENABLED", "false").strip().lower()
             in {"1", "true", "yes", "on"},
             ai_allowed_data_classification=allowed_data_classification,

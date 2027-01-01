@@ -6,12 +6,12 @@ Phase 2 evaluates the normalized observations already persisted by Open-Meteo an
 
 The initial rules cover:
 
-- **Freshness:** newest observation age against a configured maximum, using observation time rather than ingestion time.
+- **Freshness:** the newest elapsed observation and the last poll that delivered usable data must both be within the configured maximum age. Rows later than the evaluation are forecasts: they are reported as `latest_forecast_at` but never count as fresh, because they outlive the polling that stored them.
 - **Completeness:** null rate for a configured canonical field.
 - **Uniqueness:** logical weather key `(latitude, longitude, observed_at)` or earthquake `event_id`; this complements database constraints.
 - **Validity:** broad numeric sanity/range checks such as humidity `0–100`, precipitation `>= 0`, coordinates, magnitude, and depth.
 - **Timestamp continuity:** regular weather sample intervals and allowed maximum gap. This is not applied to irregular earthquake events.
-- **Volume anomaly:** latest received volume against a rolling median of recent successful/no-change runs.
+- **Volume anomaly:** latest received volume against a rolling median of recent successful, no-change, and partial runs.
 
 Each result is one of `PASS`, `WARN`, `FAIL`, `ERROR`, or `SKIPPED`:
 
@@ -43,7 +43,7 @@ USGS receives freshness, event identifier completeness/uniqueness, magnitude, la
 ## Evaluation lifecycle
 
 ```text
-ingestion SUCCESS or NO_CHANGE
+ingestion SUCCESS, NO_CHANGE, or PARTIAL (valid rows only)
         ↓
 quality evaluation run RUNNING
         ↓

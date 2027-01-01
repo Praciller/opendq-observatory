@@ -162,3 +162,64 @@ def test_rule_runtime_error_is_persisted_as_error(repository, monkeypatch) -> No
     assert summary.rules_errored == 1
     assert any(result.status.value == "ERROR" for result in summary.results)
     assert len(IncidentRepository(repository.connection).list_incidents(status="OPEN")) == 1
+
+
+def test_freshness_fails_once_polling_stops_despite_stored_forecast(repository) -> None:
+    dataset_id = _seed_weather(repository)
+    fetched_at = datetime(2026, 9, 6, 6, tzinfo=UTC)
+    records = [
+        {
+            "kind": "weather",
+            "observed_at": fetched_at + timedelta(hours=hour),
+            "latitude": 13.7563,
+            "longitude": 100.5018,
+            "temperature_c": 25.0,
+            "relative_humidity_pct": 50.0,
+            "precipitation_mm": 0.0,
+            "wind_speed_kmh": 10.0,
+        }
+        for hour in range(-6, 18)
+    ]
+    run_id = repository.create_ingestion_run(1, dataset_id)
+    assert repository.upsert_observations(dataset_id, run_id, records) == 24
+    repository.finish_ingestion_run(
+        run_id,
+        status="SUCCESS",
+        records_received=24,
+        records_written=24,
+        records_rejected=0,
+        finished_at=fetched_at,
+    )
+    evaluated_at = fetched_at + timedelta(hours=6)
+    # Neither a failed poll nor one whose every record was rejected delivered new data.
+    for status, received in (("FAILED", 0), ("PARTIAL", 24)):
+        run_id = repository.create_ingestion_run(1, dataset_id)
+        repository.finish_ingestion_run(
+            run_id,
+            status=status,
+            records_received=received,
+            records_written=0,
+            records_rejected=received,
+            finished_at=evaluated_at - timedelta(minutes=5),
+        )
+
+    def freshness(at: datetime):
+        summary = evaluate_dataset(repository, "hourly-weather", evaluated_at=at)
+        return next(result for result in summary.results if result.rule_slug == "freshness")
+
+    assert freshness(fetched_at + timedelta(minutes=5)).status.value == "PASS"
+    stale = freshness(evaluated_at)
+    assert stale.status.value == "FAIL"
+    assert stale.observed_value["last_fetched_at"] == fetched_at.isoformat()
+
+    # A poll that finds nothing new still proves that the stored forecast is current.
+    run_id = repository.create_ingestion_run(1, dataset_id)
+    repository.finish_ingestion_run(
+        run_id,
+        status="NO_CHANGE",
+        records_received=24,
+        records_written=0,
+        records_rejected=0,
+        finished_at=evaluated_at,
+    )
+    assert freshness(evaluated_at).status.value == "PASS"

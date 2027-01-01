@@ -12,10 +12,16 @@ export type ReliabilityExecution = {
   latestSuccessfulIngestionAt?: string | null;
 };
 
+/** Partial runs rejected some rows within the limit. They are included in the successful count. */
+export type PipelineExecution = ReliabilityExecution & {
+  partialExecutions: number;
+  latestSuccessfulIngestionAt: string | null;
+};
+
 export type ReliabilitySummary = {
   window: { start: string | null; end: string | null; state: ReliabilityWindowState };
   execution: {
-    pipeline: ReliabilityExecution & { latestSuccessfulIngestionAt: string | null };
+    pipeline: PipelineExecution;
     quality: ReliabilityExecution;
     drift: ReliabilityExecution;
   };
@@ -29,6 +35,7 @@ export type ReliabilityRow = {
   window_end: Date | null;
   pipeline_runs: number | string;
   pipeline_successes: number | string;
+  pipeline_partials: number | string;
   pipeline_failures: number | string;
   latest_pipeline_run_at: Date | null;
   latest_successful_ingestion_at: Date | null;
@@ -98,7 +105,11 @@ export function mapReliabilityRow(row: ReliabilityRow): ReliabilitySummary {
       state: countValue(row.pipeline_runs) === 0 ? "INSUFFICIENT_HISTORY" : "MEASURED",
     },
     execution: {
-      pipeline: { ...pipeline, latestSuccessfulIngestionAt: dateValue(row.latest_successful_ingestion_at) },
+      pipeline: {
+        ...pipeline,
+        partialExecutions: countValue(row.pipeline_partials),
+        latestSuccessfulIngestionAt: dateValue(row.latest_successful_ingestion_at),
+      },
       quality,
       drift,
     },
@@ -121,6 +132,7 @@ export function reliabilityEmptyState(): ReliabilitySummary {
       pipeline: {
         runCount: 0,
         successfulExecutions: 0,
+        partialExecutions: 0,
         failedExecutions: 0,
         successRate: null,
         latestRunAt: null,
@@ -135,20 +147,18 @@ export function reliabilityEmptyState(): ReliabilitySummary {
   };
 }
 
-export async function getReliability(): Promise<ReliabilitySummary> {
-  try {
-    const rows = await query<ReliabilityRow>(
-      `WITH bounds AS (
+export const RELIABILITY_QUERY = `WITH bounds AS (
          SELECT min(started_at) AS window_start, max(coalesce(finished_at, started_at)) AS window_end
          FROM ingestion_runs
          WHERE started_at >= now() - interval '30 days'
        ),
        pipeline AS (
          SELECT count(*) AS runs,
-                count(*) FILTER (WHERE status IN ('SUCCESS', 'NO_CHANGE')) AS successes,
-                count(*) FILTER (WHERE status IN ('FAILED', 'PARTIAL')) AS failures,
+                count(*) FILTER (WHERE status IN ('SUCCESS', 'NO_CHANGE', 'PARTIAL')) AS successes,
+                count(*) FILTER (WHERE status = 'PARTIAL') AS partials,
+                count(*) FILTER (WHERE status = 'FAILED') AS failures,
                 max(finished_at) AS latest_run_at,
-                max(finished_at) FILTER (WHERE status IN ('SUCCESS', 'NO_CHANGE')) AS latest_successful_ingestion_at
+                max(finished_at) FILTER (WHERE status IN ('SUCCESS', 'NO_CHANGE', 'PARTIAL')) AS latest_successful_ingestion_at
          FROM ingestion_runs
          WHERE started_at >= now() - interval '30 days'
        ),
@@ -192,6 +202,7 @@ export async function getReliability(): Promise<ReliabilitySummary> {
               bounds.window_end,
               pipeline.runs AS pipeline_runs,
               pipeline.successes AS pipeline_successes,
+              pipeline.partials AS pipeline_partials,
               pipeline.failures AS pipeline_failures,
               pipeline.latest_run_at AS latest_pipeline_run_at,
               pipeline.latest_successful_ingestion_at,
@@ -210,8 +221,11 @@ export async function getReliability(): Promise<ReliabilitySummary> {
               incidents.resolved AS resolved_incidents
        FROM bounds, pipeline, quality, drift, incidents
        LEFT JOIN latest_quality ON true
-       LEFT JOIN latest_drift ON true`,
-    );
+       LEFT JOIN latest_drift ON true`;
+
+export async function getReliability(): Promise<ReliabilitySummary> {
+  try {
+    const rows = await query<ReliabilityRow>(RELIABILITY_QUERY);
     return rows[0] ? mapReliabilityRow(rows[0]) : reliabilityEmptyState();
   } catch {
     return reliabilityEmptyState();

@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from typing import Any
 from uuid import UUID
 
@@ -15,6 +16,7 @@ class IngestionResult:
     records_received: int = 0
     records_written: int = 0
     records_rejected: int = 0
+    rejection_reasons: Mapping[str, int] = field(default_factory=dict)
     error_code: str | None = None
     error_message: str | None = None
     quality_evaluation_run_id: UUID | None = None
@@ -29,7 +31,7 @@ class IngestionResult:
     def exit_code(self) -> int:
         return (
             0
-            if self.status in {"SUCCESS", "NO_CHANGE"}
+            if self.status in {"SUCCESS", "NO_CHANGE", "PARTIAL"}
             and self.quality_error is None
             and self.drift_error is None
             else 1
@@ -43,6 +45,7 @@ class IngestionResult:
             "records_received": self.records_received,
             "records_written": self.records_written,
             "records_rejected": self.records_rejected,
+            "rejection_reasons": dict(self.rejection_reasons),
             "error_code": self.error_code,
             "error_message": self.error_message,
             "quality_evaluation_run_id": (

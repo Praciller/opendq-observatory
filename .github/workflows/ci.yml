@@ -22,13 +22,13 @@ jobs:
       postgres:
         image: postgres:16-alpine
         env:
-          POSTGRES_DB: opendq
+          POSTGRES_DB: opendq_test
           POSTGRES_USER: opendq
           POSTGRES_PASSWORD: opendq
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U opendq -d opendq"
+          --health-cmd "pg_isready -U opendq -d opendq_test"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
@@ -36,7 +36,7 @@ jobs:
       run:
         working-directory: pipeline
     env:
-      DATABASE_URL: postgresql://opendq:opendq@localhost:5432/opendq
+      OPENDQ_TEST_DATABASE_URL: postgresql://opendq:opendq@localhost:5432/opendq_test
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v6

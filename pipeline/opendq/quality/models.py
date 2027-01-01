@@ -48,6 +48,8 @@ class QualityContext:
     evaluated_at: datetime
     observations: tuple[Observation, ...]
     ingestion_volumes: tuple[IngestionVolume, ...] = ()
+    # When the source last delivered usable data, as opposed to the times its rows describe.
+    last_fetched_at: datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)

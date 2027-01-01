@@ -138,14 +138,22 @@ async def _ingest(settings: Settings, source: str) -> int:
         async with httpx.AsyncClient() as client:
             adapters = _adapters(settings, client)
             if source == "all":
-                results = await run_all(repository, adapters)
+                results = await run_all(
+                    repository, adapters, max_rejection_rate=settings.ingest_max_rejection_rate
+                )
             else:
                 selected = next(
                     adapter
                     for adapter in adapters
                     if adapter.source_slug == ("usgs-earthquakes" if source == "usgs" else source)
                 )
-                results = [await run_source(repository, selected)]
+                results = [
+                    await run_source(
+                        repository,
+                        selected,
+                        max_rejection_rate=settings.ingest_max_rejection_rate,
+                    )
+                ]
     for result in results:
         print(json.dumps(result.as_dict(), sort_keys=True, default=str))
     return exit_code_for_results(results)

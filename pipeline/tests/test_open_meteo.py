@@ -96,3 +96,4 @@ def test_open_meteo_rejects_malformed_row() -> None:
 
     assert len(result.records) == 1
     assert result.rejected == 1
+    assert result.rejection_reasons == {"temperature_c_null": 1}

@@ -25,7 +25,7 @@ For cross-module file discovery or symbol tracing, start with `docs/agent-repo-m
 
 ## Local verification (choose commands by changed surface)
 
-> **Database-backed tests require disposable local PostgreSQL.** Set `DATABASE_URL` explicitly to that test instance before running pytest or browser E2E. The repository fixture in `pipeline/tests/conftest.py` executes `DROP SCHEMA public CASCADE` and recreates the schema. Keep persistent, shared, and production databases out of test configuration.
+> **Database-backed tests require disposable local PostgreSQL.** Set `OPENDQ_TEST_DATABASE_URL` to that instance before running pytest. The fixtures in `pipeline/tests/conftest.py` execute `DROP SCHEMA public CASCADE`, so `pipeline/tests/database_guard.py` refuses, before connecting, a non-local host, a database without `test` as a word in its name (such as `opendq_test`), and any target with the same port and database name as `DATABASE_URL`. Pytest never uses `DATABASE_URL` as its target. Browser E2E does read `DATABASE_URL`; point it at a disposable local instance. Keep persistent, shared, and production databases out of test configuration.
 
 Python pipeline, run **inside `pipeline/`**:
 ```powershell

@@ -8,6 +8,7 @@ from collections.abc import Sequence
 from dataclasses import replace
 from time import perf_counter
 
+from opendq.config import DEFAULT_MAX_REJECTION_RATE
 from opendq.drift.service import evaluate_dataset as evaluate_drift_dataset
 from opendq.errors import ErrorCode, IngestionError
 from opendq.ingestion.results import IngestionResult
@@ -24,7 +25,12 @@ def _sanitize(message: str) -> str:
     return _SECRET_URL.sub(r"\1<redacted>@", message)[:500]
 
 
-async def run_source(repository: Repository, adapter: SourceAdapter) -> IngestionResult:
+async def run_source(
+    repository: Repository,
+    adapter: SourceAdapter,
+    *,
+    max_rejection_rate: float = DEFAULT_MAX_REJECTION_RATE,
+) -> IngestionResult:
     source_id, dataset_id = repository.ensure_source_dataset(
         source_slug=adapter.source_slug,
         source_name=adapter.source_name,
@@ -40,15 +46,37 @@ async def run_source(repository: Repository, adapter: SourceAdapter) -> Ingestio
         payload = await adapter.fetch()
         normalized = adapter.normalize(payload)
         received = len(normalized.records) + normalized.rejected
-        written = repository.upsert_observations(dataset_id, run_id, normalized.records)
-        status = "PARTIAL" if normalized.rejected else ("NO_CHANGE" if written == 0 else "SUCCESS")
+        error_code: str | None = None
+        error_message: str | None = None
+        written = 0
+        if normalized.rejected and (
+            not normalized.records or normalized.rejected / received > max_rejection_rate
+        ):
+            # Too little of the payload is trustworthy, so none of it is stored or evaluated.
+            status = "FAILED"
+            error_code = ErrorCode.CONTRACT_VIOLATION.value
+            error_message = (
+                f"{normalized.rejected} of {received} records were rejected; "
+                f"the limit is {max_rejection_rate:.2%} and at least one record must be valid"
+            )
+        else:
+            written = repository.upsert_observations(dataset_id, run_id, normalized.records)
+            status = (
+                "PARTIAL" if normalized.rejected else ("NO_CHANGE" if written == 0 else "SUCCESS")
+            )
         repository.finish_ingestion_run(
             run_id,
             status=status,
             records_received=received,
             records_written=written,
             records_rejected=normalized.rejected,
-            metadata={"duration_ms": round((perf_counter() - started) * 1000, 2)},
+            error_code=error_code,
+            error_message=error_message,
+            metadata={
+                "duration_ms": round((perf_counter() - started) * 1000, 2),
+                "rejection_reasons": dict(normalized.rejection_reasons),
+                "max_rejection_rate": max_rejection_rate,
+            },
         )
         result = IngestionResult(
             source_slug=adapter.source_slug,
@@ -57,6 +85,9 @@ async def run_source(repository: Repository, adapter: SourceAdapter) -> Ingestio
             records_received=received,
             records_written=written,
             records_rejected=normalized.rejected,
+            rejection_reasons=normalized.rejection_reasons,
+            error_code=error_code,
+            error_message=error_message,
         )
     except IngestionError as exc:
         message = _sanitize(str(exc))
@@ -97,7 +128,8 @@ async def run_source(repository: Repository, adapter: SourceAdapter) -> Ingestio
             error_code=ErrorCode.DATABASE_ERROR.value,
             error_message=message,
         )
-    if result.status in {"SUCCESS", "NO_CHANGE"}:
+    # A PARTIAL run stored its valid rows, so they are evaluated like those of a clean run.
+    if result.status in {"SUCCESS", "NO_CHANGE", "PARTIAL"}:
         try:
             quality = evaluate_dataset(
                 repository,
@@ -141,6 +173,7 @@ async def run_source(repository: Repository, adapter: SourceAdapter) -> Ingestio
         status=result.status,
         records_received=result.records_received,
         records_written=result.records_written,
+        rejection_reasons=dict(result.rejection_reasons),
         duration_ms=round((perf_counter() - started) * 1000, 2),
         error_type=result.error_code,
     )
@@ -148,9 +181,12 @@ async def run_source(repository: Repository, adapter: SourceAdapter) -> Ingestio
 
 
 async def run_all(
-    repository: Repository, adapters: Sequence[SourceAdapter]
+    repository: Repository,
+    adapters: Sequence[SourceAdapter],
+    *,
+    max_rejection_rate: float = DEFAULT_MAX_REJECTION_RATE,
 ) -> list[IngestionResult]:
     results: list[IngestionResult] = []
     for adapter in adapters:
-        results.append(await run_source(repository, adapter))
+        results.append(await run_source(repository, adapter, max_rejection_rate=max_rejection_rate))
     return results
